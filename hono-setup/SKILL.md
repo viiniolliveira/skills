@@ -1,78 +1,36 @@
 ---
 name: hono-setup
-description: Use when planning or initializing a Bun/Hono API setup and deciding which focused Hono skills to apply for foundation, errors, JWT auth, validation, modules, or Prisma persistence.
+description: Configure ou mantenha APIs standalone Bun/Hono com createApp/createRouter, CORS, rate limiting, erros tipados, validação Zod em controllers, autenticação JWT, módulos de domínio, persistência Prisma e Socket.IO. Guias internos por responsabilidade, com exemplos mínimos.
 ---
 
 # Hono Setup
 
-Use this as the orchestration skill for Bun/Hono API projects. It should decide which responsibility-specific Hono skills are needed, then apply only those skills.
+Use esta skill para APIs Bun/Hono standalone. Para Hono hospedado no Next.js App Router, use `hono-next-setup` em vez de criar outro servidor.
 
-Do not put full implementation details here. This skill owns the sequence and boundaries between setup responsibilities.
+## Fluxo
 
-## Responsibility Map
+1. Leia as instruções do projeto, confira as versões instaladas e reutilize a arquitetura existente.
+2. Escolha os guias abaixo conforme o pedido. Em um setup completo, siga a ordem da tabela; em alterações pontuais, leia apenas as partes pertinentes.
+3. Os guias são documentação com exemplos mínimos, não arquivos de aplicação para copiar. Adapte caminhos, aliases, contratos e nomes ao projeto.
+4. Adicione autenticação, banco e realtime somente quando necessários.
+5. Execute as verificações do último guia e relate apenas os resultados obtidos.
 
-- `hono-api-foundation`: base Bun/Hono HTTP app, `createApp()`, `createRouter()`, config, CORS, logger, rate limiting, health route, server startup, and route mounting order.
-- `hono-error-contract`: shared API error response shape, typed app errors, global `app.onError()`, and global `app.notFound()`.
-- `hono-jwt-setup`: JWT helper, Bearer token extraction, auth middleware, `AuthPayload`, route protection, and token signing.
-- `hono-zod-validation`: Zod schemas, `@hono/zod-validator`, `c.req.valid()`, and validation conventions.
-- `hono-modules-pattern`: domain module shape with routes, controllers, services, schemas, types, and module-local helpers.
-- `prisma-sqlite`: Prisma + SQLite setup for Bun/TypeScript projects.
-- `hono-prisma-persistence`: bridge between Hono modules and Prisma services, generated Prisma type aliases, Prisma pagination, and Prisma error mapping.
+| Ordem | Guia | Quando usar |
+| --- | --- | --- |
+| 1 | [Fundação](foundation/README.md) | `AppEnv`, fábricas, config, CORS, logger, limite de requisições e `Bun.serve` |
+| 2 | [Erros](errors/README.md) | `AppError`, classes específicas, envelope HTTP e handlers globais |
+| 3 | [Validação](validation/README.md) | Schemas Zod e `Schema.parse(...)` em controllers |
+| 4 | [JWT](auth/README.md) | Bearer tokens, assinatura, verificação e autorização |
+| 5 | [Módulos](modules/README.md) | Rota, controller, schema, service e tipos por domínio |
+| 6 | [Prisma](persistence/README.md) | Services Prisma, paginação, relações e mapeamento de erros |
+| 7 | [Socket.IO](realtime/README.md) | Engine.IO no Bun, handlers, publishers e Redis opcional |
+| 8 | [Verificação](verification/README.md) | Tipos, testes e validação HTTP/realtime |
 
-## Default Setup Sequence
+## Composição
 
-For a new API, apply skills in this order:
-
-1. `hono-api-foundation` for the base HTTP application.
-2. `hono-error-contract` if the API should return consistent JSON errors.
-3. `hono-zod-validation` if routes validate params, query, or body input.
-4. `hono-jwt-setup` if the API needs Bearer JWT authentication.
-5. `hono-modules-pattern` when adding the first domain module.
-6. `prisma-sqlite` only if the project needs SQLite persistence.
-7. `hono-prisma-persistence` only if Hono modules should use Prisma-backed services.
-
-## Decision Rules
-
-- If the user asks for a plain Hono starter, use `hono-api-foundation` only.
-- If the user asks for standardized errors, API error shape, not-found handling, or exception classes, use `hono-error-contract`.
-- If the user mentions JWT, Bearer tokens, login, protected routes, or auth middleware, use `hono-jwt-setup`.
-- If the user mentions Zod, `zValidator`, request validation, params, query, or body schemas, use `hono-zod-validation`.
-- If the user asks for CRUD endpoints, REST modules, controllers, services, or route organization, use `hono-modules-pattern`.
-- If the user asks for Prisma + SQLite setup, migrations, generated Prisma client, or database configuration, use `prisma-sqlite`.
-- If the user asks to connect Hono modules to Prisma models, pagination, generated Prisma types, or Prisma error mapping, use `hono-prisma-persistence`.
-
-## Composition Guidance
-
-Keep responsibilities separate when editing a project:
-
-- Base app setup should not import JWT helpers unless auth is being added.
-- Base config should not include `JWT_SECRET` or `DATABASE_URL` unless auth or persistence is being added.
-- Error handling should define generic HTTP/application errors first; persistence-specific mappings belong in persistence bridge guidance.
-- Modules should describe routing and domain boundaries without assuming Prisma.
-- Prisma setup should not create Hono routes by itself.
-
-## Minimal Plain Hono Target
-
-A project that only needs a plain API should end near this structure:
-
-```txt
-src/
-  common/
-    middlewares/
-      cors.ts
-      rate-limit.ts
-  config.ts
-  create-app.ts
-  index.ts
-```
-
-Add other folders only when the selected responsibility skills require them.
-
-## Verification
-
-After applying the selected skills:
-
-1. Run the project's formatter or linter.
-2. Run TypeScript verification if available.
-3. Start the dev server.
-4. Exercise at least one route, one unknown route, and one protected route if auth was added.
+- Um starter simples precisa apenas da fundação. Defina erros compartilhados antes de lançar subclasses em middlewares ou services.
+- Para SQLite com Prisma ainda não configurado, aplique `prisma-sqlite` antes do guia de persistência. Não instale Prisma em uma API que não precisa dele.
+- Use um único `AppEnv`, uma camada de configuração e um contrato de erros para toda a API.
+- Schemas validam entradas HTTP; services recebem valores já validados e não dependem de `Context`.
+- Monte rotas públicas antes da autenticação global e rotas privadas depois, ou aplique autenticação no router correspondente.
+- Integre Socket.IO ao mesmo `Bun.serve`, fora dos módulos HTTP, apenas quando solicitado.

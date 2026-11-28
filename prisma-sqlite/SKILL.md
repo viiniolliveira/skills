@@ -11,9 +11,9 @@ Guia completo para configurar e usar Prisma ORM com SQLite em projetos TypeScrip
 
 Use esta skill apenas para configurar Prisma + SQLite: dependencias, schema, migrations, cliente gerado, `src/lib/prisma.ts`, scripts e queries basicas.
 
-Ela nao deve criar rotas Hono, controllers ou modulos HTTP. Quando um projeto Hono ja tiver Prisma configurado e precisar conectar modulos a services Prisma, use `hono-prisma-persistence` depois desta skill.
+Ela nao deve criar rotas Hono, controllers ou modulos HTTP. Quando um projeto Hono ja tiver Prisma configurado e precisar conectar modulos a services Prisma, use o [guia de persistencia de hono-setup](../hono-setup/persistence/README.md) depois desta skill.
 
-Para a fundacao Hono, use `hono-api-foundation`. Para organizacao de modulos Hono, use `hono-modules-pattern`.
+Para a fundacao e organizacao de modulos Hono, use a skill `hono-setup`, com os guias de [fundacao](../hono-setup/foundation/README.md) e [modulos](../hono-setup/modules/README.md).
 
 ## Instalacao
 

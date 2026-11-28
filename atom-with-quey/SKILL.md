@@ -102,6 +102,41 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
 }
 ```
 
+## Required Project Pattern: Query Keys and Store-Scoped Client
+
+Define and export a domain key factory at the top of each atoms file, after imports and before atom declarations. Use readonly tuples (`as const`) and derive related keys from a shared prefix. Include every request parameter that changes the result.
+
+Reuse these keys in queries, `invalidateQueries`, `setQueryData`, cache removal, and tests. Import the owning domain's factory for cross-domain invalidations; never repeat key literals at call sites. Keep existing cache identities when compatibility requires them; a hierarchy migration must update every consumer and fixture together. Mutation keys identify operations, not cached query results.
+
+Inside atoms, use `get(queryClientAtom)` for cache operations rather than importing a global `queryClient`. Query and mutation atoms should normally omit the optional client argument and use the hydrated store's client. The singleton belongs in provider/bootstrap code, not domain atoms. React Query hooks may use `useQueryClient()` under that same provider.
+
+```ts
+import { atomWithMutation, atomWithQuery, queryClientAtom } from "jotai-tanstack-query"
+import { createTodo, fetchTodoList } from "../services/todos"
+
+export const todoKeys = {
+  all: ["todos"] as const,
+  list: () => [...todoKeys.all, "list"] as const,
+  detail: (id: string) => [...todoKeys.all, "detail", id] as const,
+}
+
+export const todosAtom = atomWithQuery(() => ({
+  queryKey: todoKeys.list(),
+  queryFn: fetchTodoList,
+}))
+
+export const createTodoAtom = atomWithMutation((get) => ({
+  mutationKey: [...todoKeys.all, "create"],
+  mutationFn: createTodo,
+  onSuccess: () =>
+    get(queryClientAtom).invalidateQueries({ queryKey: todoKeys.all }),
+}))
+```
+
+Use the broad prefix to invalidate the domain, or a list/detail factory for a narrow update. Return/await invalidations when `isPending` must include the refetch; use `void` only for intentionally background refreshes. In tests, configure `queryClientAtom` on the test store with the client used to seed/assert the cache.
+
+For a client-only SPA with an explicit store, setting `store.set(queryClientAtom, queryClient)` before rendering `<Provider store={store}>` is a valid alternative to `useHydrateAtoms`. Do not move module-level singletons into SSR request handling; isolate clients/stores per request there.
+
 ## API Shape
 
 All exported helpers follow this shape:
@@ -129,9 +164,14 @@ import { atomWithQuery } from "jotai-tanstack-query"
 
 const userIdAtom = atom(1)
 
+export const userKeys = {
+  all: ["users"] as const,
+  detail: (id: number) => [...userKeys.all, "detail", id] as const,
+}
+
 export const userAtom = atomWithQuery((get) => ({
-  queryKey: ["users", get(userIdAtom)],
-  queryFn: async ({ queryKey: [, id] }) => {
+  queryKey: userKeys.detail(get(userIdAtom)),
+  queryFn: async ({ queryKey: [, , id] }) => {
     const response = await fetch(
       `https://jsonplaceholder.typicode.com/users/${id}`,
     )
@@ -160,9 +200,16 @@ You can replace an existing `useQuery` call with `atomWithQuery` gradually.
 
 Existing React Query usage:
 
+Define `todoKeys` once at the top of the module and reuse it before and after migration:
+
 ```tsx
+export const todoKeys = {
+  all: ["todos"] as const,
+  list: () => [...todoKeys.all, "list"] as const,
+}
+
 const { data, isPending, isError } = useQuery({
-  queryKey: ["todos"],
+  queryKey: todoKeys.list(),
   queryFn: fetchTodoList,
 })
 ```
@@ -174,7 +221,7 @@ import { useAtom } from "jotai"
 import { atomWithQuery } from "jotai-tanstack-query"
 
 const todosAtom = atomWithQuery(() => ({
-  queryKey: ["todos"],
+  queryKey: todoKeys.list(),
   queryFn: fetchTodoList,
 }))
 
@@ -193,8 +240,13 @@ type TodoInput = {
   title: string
 }
 
+export const todoKeys = {
+  all: ["todos"] as const,
+  list: () => [...todoKeys.all, "list"] as const,
+}
+
 export const todosAtom = atomWithQuery(() => ({
-  queryKey: ["todos"],
+  queryKey: todoKeys.list(),
   queryFn: async () => {
     const response = await fetch("/api/todos")
 
@@ -224,7 +276,7 @@ export function useCreateTodoMutation() {
       return response.json()
     },
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ["todos"] })
+      void queryClient.invalidateQueries({ queryKey: todoKeys.list() })
     },
   })
 }
@@ -236,10 +288,15 @@ Use `atomWithMutation` when the mutation itself should be represented as an atom
 
 ```tsx
 import { useAtom } from "jotai"
-import { atomWithMutation } from "jotai-tanstack-query"
+import { atomWithMutation, queryClientAtom } from "jotai-tanstack-query"
 
-const createPostAtom = atomWithMutation(() => ({
-  mutationKey: ["posts"],
+export const postKeys = {
+  all: ["posts"] as const,
+  list: () => [...postKeys.all, "list"] as const,
+}
+
+const createPostAtom = atomWithMutation((get) => ({
+  mutationKey: [...postKeys.all, "create"],
   mutationFn: async ({ title }: { title: string }) => {
     const response = await fetch("https://jsonplaceholder.typicode.com/posts", {
       method: "POST",
@@ -253,6 +310,8 @@ const createPostAtom = atomWithMutation(() => ({
 
     return response.json()
   },
+  onSuccess: () =>
+    get(queryClientAtom).invalidateQueries({ queryKey: postKeys.all }),
 }))
 
 export function CreatePostButton() {
@@ -275,8 +334,13 @@ Use `atomWithInfiniteQuery` for paginated data. Provide `initialPageParam` and `
 import { useAtom } from "jotai"
 import { atomWithInfiniteQuery } from "jotai-tanstack-query"
 
+export const postKeys = {
+  all: ["posts"] as const,
+  infinite: () => [...postKeys.all, "infinite"] as const,
+}
+
 const postsAtom = atomWithInfiniteQuery(() => ({
-  queryKey: ["posts"],
+  queryKey: postKeys.infinite(),
   queryFn: async ({ pageParam }) => {
     const response = await fetch(
       `https://jsonplaceholder.typicode.com/posts?_page=${pageParam}`,
@@ -323,9 +387,14 @@ import { atomWithSuspenseQuery } from "jotai-tanstack-query"
 
 const userIdAtom = atom(1)
 
+export const userKeys = {
+  all: ["users"] as const,
+  detail: (id: number) => [...userKeys.all, "detail", id] as const,
+}
+
 const userAtom = atomWithSuspenseQuery((get) => ({
-  queryKey: ["users", get(userIdAtom)],
-  queryFn: async ({ queryKey: [, id] }) => {
+  queryKey: userKeys.detail(get(userIdAtom)),
+  queryFn: async ({ queryKey: [, , id] }) => {
     const response = await fetch(
       `https://jsonplaceholder.typicode.com/users/${id}`,
     )
@@ -409,7 +478,7 @@ Use this:
 
 ```tsx
 const dataAtom = atomWithQuery(() => ({
-  queryKey: ["todos"],
+  queryKey: todoKeys.list(),
   queryFn: fetchTodoList,
 }))
 
@@ -420,7 +489,7 @@ Do not use the older tuple form:
 
 ```tsx
 const [dataAtom, statusAtom] = atomsWithQuery(() => ({
-  queryKey: ["todos"],
+  queryKey: todoKeys.list(),
   queryFn: fetchTodoList,
 }))
 ```

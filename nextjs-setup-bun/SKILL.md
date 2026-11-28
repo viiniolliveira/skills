@@ -1,622 +1,316 @@
 ---
 name: nextjs-setup-bun
-description: Start guide for Next.js using Bun, Shadcn UI, Prisma, Better-Auth, Hono and Docker.
-metadata:
-  audience: developers
-  difficulty: intermediate
-  tags: [nextjs, bun, shadcn-ui, prisma, better-auth, hono, docker]
+description: Configure projetos Next.js App Router com Bun, Tailwind CSS 4, shadcn/ui, React Hook Form, Zod, Jotai, TanStack Query, Drizzle/PostgreSQL, Better Auth, Hono, Biome e Docker standalone.
 ---
 
+# Setup Next.js com Bun
 
+Use este guia como base para projetos novos. Em projetos existentes, confira as versões, a estrutura e os scripts antes de alterar a configuração. Adicione apenas as partes da stack que o projeto precisa.
 
-# 🚀 Project Setup Guide
+## 1. Next.js, Bun e Tailwind CSS
 
-Use this guide to set up a Next.js project using Bun, Shadcn UI, Prisma, Better-Auth, Hono and Docker.
-Follow the setup instructions below step by step exactly as described.
-
-## 📋 Tabela de Conteúdos
-- [Shadcn UI & Themes](#shadcn-ui--themes)
-- [React Hook Form & Zod](#react-hook-form--zod)
-- [Jotai & Tanstack Query](#jotai--tanstack-query)
-- [Prisma (Postgres)](#prisma-postgres---orm)
-- [Better-Auth](#better-auth)
-- [Hono API](#hono-api)
-- [Scripts](#package-scripts)
-
----
-
-## Shadcn UI & Themes
-
-Inicialize o Shadcn e adicione suporte a temas.
+Base de referência: Bun 1.4.3, Next.js 16.4.6, TypeScript, App Router em `app/` e alias `@/*` para a raiz. Use Bun tanto para instalar quanto para executar o Next.js.
 
 ```bash
-bunx shadcn@latest init
-bun add next-themes
+bunx --bun create-next-app@16.4.6 meu-app \
+  --ts --app --tailwind --react-compiler --cache-components --biome \
+  --no-src-dir --import-alias '@/*' --use-bun --no-agent-feedback --yes
+cd meu-app
+bun add -d @types/bun
 ```
 
-### 1. Configurar Theme Provider
+Confirme `packageManager: "bun@1.4.3"` no `package.json` e versione `bun.lock`. Se atualizar Bun, use a mesma versão na imagem Docker. Consulte a documentação da versão instalada em `node_modules/next/dist/docs/` antes de adaptar a configuração.
 
-Crie o arquivo do provedor de tema:
+O scaffold já instala `@tailwindcss/turbopack` e configura React Compiler e Cache Components. Complete `next.config.ts`:
 
-`components/theme-provider.tsx`
-```tsx
-"use client"
+```ts
+import type { NextConfig } from 'next'
 
-import * as React from "react"
-import { ThemeProvider as NextThemesProvider } from "next-themes"
-
-export function ThemeProvider({
-  children,
-  ...props
-}: React.ComponentProps<typeof NextThemesProvider>) {
-  return <NextThemesProvider {...props}>{children}</NextThemesProvider>
+const nextConfig: NextConfig = {
+  output: 'standalone',
+  poweredByHeader: false,
+  reactCompiler: true,
+  cacheComponents: true,
+  partialPrefetching: true,
+  turbopack: {
+    rules: {
+      '*.css': {
+        loaders: ['@tailwindcss/turbopack'],
+        as: '*.css',
+      },
+    },
+  },
 }
+
+export default nextConfig
 ```
 
-### 2. Aplicar no Layout
+Mantenha `@import "tailwindcss";` em `app/globals.css`. Ao adaptar um projeto que já usa PostCSS, remova `@tailwindcss/postcss` da configuração para não processar o Tailwind duas vezes.
 
-Envolva sua aplicação no `layout.tsx`:
+Com Cache Components, isole leituras dinâmicas em `Suspense` quando necessário. Use `'use cache'` apenas onde o compartilhamento é intencional; dados de sessão e permissões não devem entrar em cache compartilhado.
 
-`app/layout.tsx`
+## 2. Interface e estado
+
+```bash
+bunx --bun shadcn@4.23.0 init --base base --preset nova
+bunx --bun shadcn@4.23.0 add sonner tooltip
+bun add next-themes react-hook-form@^7 zod@^4 @hookform/resolvers@^6
+bun add jotai jotai-tanstack-query @tanstack/react-query@^5 @tanstack/query-core@^5
+```
+
+Essa combinação usa Base UI e grava `style: "base-nova"` em `components.json`. Deixe o CLI configurar os tokens e as variáveis CSS em `app/globals.css` e os primitivos em `components/ui/`. Confira o alias `@/*` e mantenha a convenção de tokens do shadcn/ui.
+
+Para formulários, declare o schema Zod, use `zodResolver(schema)` com `useForm<z.input<typeof schema>, unknown, z.output<typeof schema>>()` e exiba os erros de validação junto aos campos. Valide também na entrada da API.
+
+`components/providers.tsx`:
+
 ```tsx
-import { ThemeProvider } from "@/components/theme-provider"
+'use client'
 
-export default function RootLayout({ children }: RootLayoutProps) {
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { Provider } from 'jotai'
+import { useHydrateAtoms } from 'jotai/react/utils'
+import { queryClientAtom } from 'jotai-tanstack-query'
+import { ThemeProvider } from 'next-themes'
+import { type ReactNode, useState } from 'react'
+import { Toaster } from '@/components/ui/sonner'
+import { TooltipProvider } from '@/components/ui/tooltip'
+
+function HydrateQueryClient({ children, client }: { children: ReactNode; client: QueryClient }) {
+  useHydrateAtoms(new Map([[queryClientAtom, client]]))
+  return children
+}
+
+export function Providers({ children }: { children: ReactNode }) {
+  const [queryClient] = useState(() => new QueryClient())
+
   return (
-    <>
-      <html lang="en" suppressHydrationWarning>
-        <head />
-        <body>
-          <ThemeProvider
-            attribute="class"
-            defaultTheme="system"
-            enableSystem
-            disableTransitionOnChange
-          >
-            {children}
+    <QueryClientProvider client={queryClient}>
+      <Provider>
+        <HydrateQueryClient client={queryClient}>
+          <ThemeProvider attribute="class" defaultTheme="system" enableSystem>
+            <TooltipProvider>{children}</TooltipProvider>
+            <Toaster />
           </ThemeProvider>
-        </body>
-      </html>
-    </>
+        </HydrateQueryClient>
+      </Provider>
+    </QueryClientProvider>
   )
 }
 ```
 
----
+Em `app/layout.tsx`, preserve `globals.css`, fontes e metadados do projeto. Adicione `suppressHydrationWarning` ao `<html>` e envolva o conteúdo do `<body>` com `<Providers>`. Compartilhe o mesmo `QueryClient` entre os hooks e os atoms da árvore, sem criar um singleton no módulo para SSR. No servidor, leia dados diretamente pela camada de dados ou serviço em vez de chamar a própria API por HTTP.
 
-## React Hook Form & Zod
-
-Instalação das bibliotecas de formulário e validação.
+## 3. Drizzle e PostgreSQL
 
 ```bash
-bun add react-hook-form zod @hookform/resolvers
+bun add drizzle-orm@1.0.0-rc.5 postgres@^3 dotenv
+bun add -d drizzle-kit@1.0.0-rc.5
 ```
 
-### Exemplo de Uso
+Estas versões são a referência para Drizzle Relations v2. Ao atualizar, confira a compatibilidade entre ORM, Kit e o adaptador do Better Auth.
 
-**Definição do Schema:**
+Crie `.env.example` para desenvolvimento local. Copie para `.env` e substitua o marcador por um segredo gerado com `bunx --bun auth@1.7.14 secret`. Versione apenas o exemplo, incluindo `!.env.example` no `.gitignore` se necessário.
 
-```tsx
-import { z } from 'zod';
-
-const loginSchema = z.object({
-  email: z.string().email("Invalid email address"),
-  password: z.string().min(8, "Password must be at least 8 characters long"),
-});
-
-// Tipo inferido (opcional)
-type LoginFormValues = z.infer<typeof loginSchema>;
+```dotenv
+DB_URL=postgres://app:app@127.0.0.1:5432/app
+BETTER_AUTH_URL=http://localhost:3000
+BETTER_AUTH_SECRET=gere-um-segredo-aleatorio
 ```
 
-**Componente de Formulário:**
+`db/index.ts`:
 
-```tsx
-import { useForm } from 'react-hook-form';
-import { zodResolver } from '@hookform/resolvers/zod';
-
-const LoginForm = () => {
-  const {
-    register,
-    handleSubmit,
-    formState: { errors },
-  } = useForm<LoginFormValues>({
-    resolver: zodResolver(loginSchema),
-  });
-
-  const onSubmit = (data: LoginFormValues) => console.log(data);
-
-  return (
-    <form onSubmit={handleSubmit(onSubmit)}>
-      <div>
-        <input {...register("email")} placeholder="Email" />
-        {errors.email && <span>{errors.email.message}</span>}
-      </div>
-
-      <div>
-        <input type="password" {...register("password")} placeholder="Password" />
-        {errors.password && <span>{errors.password.message}</span>}
-      </div>
-
-      <button type="submit">Log In</button>
-    </form>
-  );
-};
-```
-
----
-
-## Jotai & Tanstack Query
-
-Gerenciamento de estado global e server-state.
-
-```bash
-bun add jotai
-bun add jotai-tanstack-query @tanstack/query-core
-bun add @tanstack/react-query
-```
-
-### 1. Configurar Provider
-
-`components/query-client-provider.tsx`
-```tsx
-"use client";
-
-import { QueryClientProvider } from "@tanstack/react-query";
-import { QueryClient } from "@tanstack/query-core";
-import { Provider } from "jotai";
-import { useHydrateAtoms } from "jotai/react/utils";
-import { queryClientAtom } from "jotai-tanstack-query";
-
-const queryClient = new QueryClient();
-
-const HydrateAtoms = ({ children }: { children: React.ReactNode }) => {
-  useHydrateAtoms(new Map([[queryClientAtom, queryClient]]));
-  return children;
-};
-
-export default function QueryClientProviderLayout({
-  children,
-}: Readonly<{
-  children: React.ReactNode;
-}>) {
-  return (
-    <QueryClientProvider client={queryClient}>
-      <Provider>
-        <HydrateAtoms>
-          {children}
-        </HydrateAtoms>
-      </Provider>
-    </QueryClientProvider>
-  );
-}
-```
-
-### 2. Aplicar no Layout
-
-`app/layout.tsx`
-```tsx
-// ... imports
-
-export default function RootLayout({
-  children,
-}: Readonly<{
-  children: React.ReactNode;
-}>) {
-  return (
-    <html lang="en" suppressHydrationWarning>
-      <body className={`${geistSans.variable} ${geistMono.variable} antialiased`}>
-        <QueryClientProviderLayout>
-          <ThemeProvider attribute="class" defaultTheme="light" enableSystem>
-            {children}
-            <Toaster position="bottom-right" />
-          </ThemeProvider>
-        </QueryClientProviderLayout>
-      </body>
-    </html>
-  );
-}
-```
-
----
-
-## Prisma (Postgres) - ORM
-
-Configuração do Prisma com adaptador Postgres e geração de cliente customizada.
-
-### 1. Instalação e Init
-
-```bash
-bun add prisma @types/pg --dev
-bun add @prisma/client @prisma/adapter-pg pg dotenv
-bunx prisma
-```
-
-### 2. Configuração de Ambiente
-
-`.env`
-```env
-DATABASE_URL="your_direct_connection_string_here"
-```
-
-### 3. Schema e Geração
-
-`prisma/schema.prisma`
-```prisma
-generator client {
-  provider   = "prisma-client"
-  output     = "../generated/prisma"
-  engineType = "client"
-  runtime    = "bun"
-}
-
-datasource db {
-  provider = "postgresql"
-}
-```
-
-**Gerar o cliente:**
-```bash
-bunx prisma generate
-```
-
-### 4. Configuração do Prisma (Bun)
-
-`prisma.config.ts`
 ```ts
-import { defineConfig, env } from 'prisma/config';
+import 'dotenv/config'
+import { drizzle } from 'drizzle-orm/postgres-js'
+import postgres from 'postgres'
+
+const dbUrl = process.env.DB_URL
+if (!dbUrl) throw new Error('DB_URL is required')
+
+const client = postgres(dbUrl)
+export const db = drizzle({ client })
+```
+
+`drizzle.config.ts`:
+
+```ts
+import 'dotenv/config'
+import { defineConfig } from 'drizzle-kit'
+
+const dbUrl = process.env.DB_URL
+if (!dbUrl) throw new Error('DB_URL is required')
 
 export default defineConfig({
-  schema: 'prisma/schema.prisma',
-  migrations: {
-    path: 'prisma/migrations',
-    seed: `bun run prisma/seed.ts`
-  },
-  datasource: {
-    url: env('DATABASE_URL'),
-  },
-});
+  dialect: 'postgresql',
+  schema: './db/schema/index.ts',
+  out: './drizzle',
+  dbCredentials: { url: dbUrl },
+})
 ```
 
-### 5. Instância do Cliente
+Organize as tabelas em `db/schema/` por domínio e reexporte-as em `db/schema/index.ts`. Reutilize `db` no servidor. Gere migrações com `db:generate`, revise e versione os arquivos em `drizzle/` e aplique-os com `db:migrate` em uma etapa explícita.
 
-`lib/prisma.ts`
-```ts
-import "dotenv/config";
-import { PrismaPg } from '@prisma/adapter-pg'
-import { PrismaClient } from '@/generated/prisma/client'
-
-const connectionString = `${process.env.DATABASE_URL}`
-
-const adapter = new PrismaPg({ connectionString })
-const prisma = new PrismaClient({ adapter })
-
-export { prisma }
-```
-
----
-
-## Better-Auth
-
-Autenticação completa integrada ao Prisma.
+## 4. Better Auth
 
 ```bash
-bun add better-auth
+bun add better-auth@1.7.14 @better-auth/drizzle-adapter@1.7.14
 ```
 
-### 1. Configuração de Ambiente
+Para a primeira geração, crie `db/schema/auth.ts` apenas com `export {}` e reexporte esse módulo com `export * from './auth'` em `db/schema/index.ts`. Isso permite carregar a configuração antes de existirem as tabelas.
 
-`.env`
-```env
-BETTER_AUTH_SECRET=your-secret-here
-BETTER_AUTH_URL=http://localhost:3000
-```
+`lib/auth.ts`:
 
-### 2. Configuração da Lib
-
-`lib/auth/auth.ts`
 ```ts
-import { betterAuth } from "better-auth";
-import { prismaAdapter } from "better-auth/adapters/prisma";
-import { prisma } from "../prisma"; // Importa do seu arquivo lib/prisma.ts
-import { nextCookies } from "better-auth/next-js";
+import { drizzleAdapter } from '@better-auth/drizzle-adapter/relations-v2'
+import { betterAuth } from 'better-auth'
+import { nextCookies } from 'better-auth/next-js'
+import { db } from '@/db'
+import * as schema from '@/db/schema'
 
 export const auth = betterAuth({
-  database: prismaAdapter(prisma, {
-    provider: "postgresql",
-  }),
-  experimental: {
-    joins: true
-  },
-  emailAndPassword: {
-    enabled: true,
-  },
+  database: drizzleAdapter(db, { provider: 'pg', schema, transaction: true }),
+  emailAndPassword: { enabled: true },
   plugins: [nextCookies()],
-  session: {
-    cookieCache: {
-      enabled: true,
-      maxAge: 5 * 60, // 5 minutes
-    }
-  }
-});
+})
 ```
 
-### 3. Atualizar o Banco de Dados
-
-Gere as tabelas necessárias para o Better-Auth:
+Na primeira geração, adicione temporariamente `advanced: { database: { validateSchema: false } }` às opções do Better Auth: ainda não existem tabelas para validar. Gere o schema, remova essa opção e confira o resultado com o comando `check schema` antes de gerar a migração.
 
 ```bash
-bunx @better-auth/cli@latest generate --config lib/auth/auth.ts -y
-# Em seguida, faça o push ou migration do prisma
-# bunx prisma db push (Nao rodar esse comando)s
+bunx --bun auth@1.7.14 generate --config lib/auth.ts --output db/schema/auth.ts --yes
+# Remova a opção temporária antes do próximo comando.
+bunx --bun auth@1.7.14 check schema --config lib/auth.ts
 ```
 
-### 4. Configurando Router
+Em projetos existentes, gere em um arquivo temporário e compare com as tabelas atuais antes de integrar mudanças de plugins ou campos.
 
-`/app/api/auth/[...all]/route.ts`
-```ts
-import { auth } from "@/lib/auth"; // path to your auth file
-import { toNextJsHandler } from "better-auth/next-js";
+Mantenha `nextCookies()` como último plugin. Use `createAuthClient()` de `better-auth/react` em um módulo cliente; no mesmo domínio, o client usa `/api/auth` por padrão. No servidor, consulte a sessão com `auth.api.getSession({ headers: await headers() })` e autorize a operação ali. Configure cadastro público, papéis e plugins conforme o produto.
 
-export const { POST, GET } = toNextJsHandler(auth);
-```
-
-### 5. Server Actions
-
-`lib/auth/actions.ts`
-```ts
-"use server";
-
-import { auth } from "./auth";
-import { headers } from "next/headers";
-
-export const signUp = async ({ name, email, password }: any) => {
-  const result = await auth.api.signUpEmail({
-    body: {
-      name,
-      email,
-      password,
-      callbackURL: "/dashboard",
-    },
-  });
-  return result;
-}
-
-export const signIn = async ({ email, password }: any) => {
-  const result = await auth.api.signInEmail({
-    body: {
-      email,
-      password,
-      callbackURL: "/dashboard",
-    },
-  });
-  return result;
-};
-
-export async function signOut() {
-  await auth.api.signOut({
-    headers: await headers(),
-  });
-  return { success: true };
-}
-
-export default async function getSession() {
-  const session = await auth.api.getSession({
-    headers: await headers(),
-  });
-  return session;
-}
-
-export async function updateProfile(data: {
-  name?: string;
-  email?: string;
-  currentPassword?: string;
-  password?: string;
-}) {
-  try {
-    const session = await auth.api.getSession({
-      headers: await headers(),
-    });
-
-    if (!session?.user) {
-      return { error: "Não autenticado" };
-    }
-
-    const currentHeaders = await headers();
-
-    // Update email if changed
-    if (data.email && session.user.email !== data.email) {
-      await auth.api.changeEmail({
-        body: { newEmail: data.email },
-        headers: currentHeaders,
-      });
-    }
-
-    // Update password if provided
-    if (data.password && data.currentPassword) {
-      await auth.api.changePassword({
-        body: {
-          newPassword: data.password,
-          currentPassword: data.currentPassword,
-        },
-        headers: currentHeaders,
-      });
-    }
-
-    // Update name if changed
-    if (data.name && session.user.name !== data.name) {
-      await auth.api.updateUser({
-        body: { name: data.name },
-        headers: currentHeaders,
-      });
-    }
-
-    return { success: true };
-  } catch (error: any) {
-    return { error: error.message || "Erro ao atualizar perfil" };
-  }
-}
-```
-
----
-
-## Hono API
-
-Utilizando Hono como rota de API no Next.js App Router.
+## 5. API Hono no App Router
 
 ```bash
-bun add hono@latest
+bun add hono @hono/vercel
 ```
 
-`app/api/[[...route]]/route.ts`
-
-> **Nota:** É crucial que a pasta se chame `[[...route]]` para capturar todas as rotas da API.
+`app/api/app.ts`:
 
 ```ts
 import { Hono } from 'hono'
-import { handle } from 'hono/vercel'
 
-const app = new Hono().basePath('/api')
+export function createApplication() {
+  const app = new Hono().basePath('/api')
 
-app.get('/hello', (c) => {
-  return c.json({
-    message: 'Hello Next.js!',
+  app.get('/health', (c) => c.json({ ok: true }))
+  app.on(['GET', 'POST'], '/auth/*', async (c) => {
+    const { auth } = await import('@/lib/auth')
+    return auth.handler(c.req.raw)
   })
-})
 
-export const GET = handle(app)
-export const POST = handle(app)
-export const PUT = handle(app)
-export const PATCH = handle(app)
-export const DELETE = handle(app)
-export const OPTIONS = handle(app)
+  return app
+}
+
+export default createApplication()
 ```
 
----
+`app/api/[[...route]]/route.ts`:
 
-## Dockerfile setup
+```ts
+import { handle } from '@hono/vercel'
+import app from '../app'
 
-`Dockerfile`
+const handler = handle(app)
 
-```Dockerfile
-# syntax=docker.io/docker/dockerfile:1
-
-FROM oven/bun:1-alpine AS base
-
-# Install dependencies only when needed
-FROM base AS deps
-WORKDIR /app
-
-COPY package.json bun.lock* ./
-RUN bun install --frozen-lockfile
-
-# Rebuild the source code only when needed
-FROM base AS builder
-WORKDIR /app
-
-COPY --from=deps /app/node_modules ./node_modules
-COPY . .
-
-# ENV NEXT_TELEMETRY_DISABLED=1
-
-RUN bun run build
-
-# Production image
-FROM base AS runner
-WORKDIR /app
-
-ENV NODE_ENV=production
-ENV PORT=3000
-ENV HOSTNAME="0.0.0.0"
-
-# ENV NEXT_TELEMETRY_DISABLED=1
-
-RUN addgroup --system --gid 1001 bunjs
-RUN adduser --system --uid 1001 nextjs
-
-COPY --from=builder /app/public ./public
-
-# Required for Next.js standalone output
-COPY --from=builder --chown=nextjs:bunjs /app/.next/standalone ./
-COPY --from=builder --chown=nextjs:bunjs /app/.next/static ./.next/static
-
-USER nextjs
-
-EXPOSE 3000
-
-CMD ["bun", "server.js"]
+export {
+  handler as GET,
+  handler as POST,
+  handler as PUT,
+  handler as PATCH,
+  handler as DELETE,
+  handler as HEAD,
+  handler as OPTIONS,
+}
 ```
 
-`.dockerignore`
+O App Router roda a API no mesmo processo da aplicação. Monte os routers por domínio com `app.route(...)`; deixe validação Zod, autorização e lógica nos módulos. Quando os routers precisarem de contexto compartilhado, tipifique-o em `AppEnv` e centralize a criação em `app/api/create-app.ts`. Preserve o contrato nativo (cookies e verificação de origem) do Better Auth e não monte um segundo handler em `/api/auth`. Use `/api/health` para verificar o processo sem depender do banco.
 
-```
-node_modules
-.next
-.git
-.gitignore
-.dockerignore
-Dockerfile
-.env*.local
-npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
-.DS_Store
-*.pem
-```
+## 6. Docker
 
----
-
-## Docker Compose setup
-
-`docker-compose.yml`
+`docker/local-db/docker-compose.yml` (banco local):
 
 ```yaml
-version: '3.8'
-
 services:
   postgres:
     image: postgres:17-alpine
-    container_name: {project-name}-postgres
-    restart: unless-stopped
     environment:
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres
-      POSTGRES_DB: {project-name}
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: app
+      POSTGRES_DB: app
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres"]
-      interval: 10s
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 5s
       timeout: 5s
-      retries: 5
+      retries: 10
 
 volumes:
   postgres_data:
-
-# DB_URL=postgresql://postgres:postgres@localhost:5432/{project-name}
 ```
 
----
+`docker/production/Dockerfile` (aplicação):
 
-## Package Scripts
+```dockerfile
+# syntax=docker/dockerfile:1
+FROM oven/bun:1.4.3-alpine AS builder
+WORKDIR /app
+COPY package.json bun.lock ./
+RUN bun install --frozen-lockfile
+COPY . .
+RUN bun run build
 
-Sugestão de scripts para o `package.json`:
+FROM oven/bun:1.4.3-alpine AS runner
+WORKDIR /app
+ENV NODE_ENV=production PORT=3000 HOSTNAME=0.0.0.0
+COPY --from=builder --chown=bun:bun /app/public ./public
+COPY --from=builder --chown=bun:bun /app/.next/standalone ./
+COPY --from=builder --chown=bun:bun /app/.next/static ./.next/static
+USER bun
+EXPOSE 3000
+CMD ["bun", "server.js"]
+```
+
+Na raiz, use `.dockerignore` com pelo menos `.git`, `node_modules`, `.next` e `.env*`. Se o projeto não usa `public/`, omita a cópia dessa pasta. Passe `DB_URL`, `BETTER_AUTH_SECRET` e `BETTER_AUTH_URL` no runtime; em produção, configure a origem HTTPS do app e um banco acessível pelo container. Rode as migrações separadamente antes de subir a nova versão.
+
+## 7. Scripts e verificação
+
+Mescle estes scripts com os que o projeto já usa:
 
 ```json
 {
   "scripts": {
     "dev": "bun --bun next dev",
     "build": "bun --bun next build",
-    "start": "bun --bun next start",
-    "lint": "eslint",
-    "db:push": "bunx prisma db push",
-    "db:generate": "bunx prisma generate",
-    "db:start": "docker compose up -d",
-    "db:seed": "bunx prisma db seed",
-    "db:studio": "bunx prisma studio",
-    "docker:build": "docker build -t {project-name}-app .",
-    "docker:run": "docker run -p 3000:3000 --env-file .env {project-name}"
+    "start": "bun .next/standalone/server.js",
+    "lint": "biome lint .",
+    "format": "biome format --write .",
+    "check": "biome check . && bun run typecheck",
+    "typecheck": "bun --bun next typegen && bun --bun tsc --noEmit",
+    "test": "bun test",
+    "db:up": "docker compose --project-directory . -f docker/local-db/docker-compose.yml up -d --wait",
+    "db:down": "docker compose --project-directory . -f docker/local-db/docker-compose.yml down",
+    "db:generate": "bunx drizzle-kit generate",
+    "db:migrate": "bunx drizzle-kit migrate",
+    "db:studio": "bunx drizzle-kit studio",
+    "docker:build": "docker build -f docker/production/Dockerfile -t meu-app ."
   }
 }
 ```
+
+Para rodar o build standalone fora do Docker, após `bun run build` copie `public/` (se existir) para `.next/standalone/public/` e `.next/static/` para `.next/standalone/.next/static/`, então execute `bun run start`.
+
+No `biome.json`, mantenha `css.parser.tailwindDirectives: true`. Para seguir o estilo dos exemplos, configure `formatter.lineWidth: 100`, `javascript.formatter.quoteStyle: "single"` e `javascript.formatter.semicolons: "asNeeded"`. Preserve as exclusões de arquivos gerados e acrescente `!drizzle` a `files.includes`. No scaffold novo, execute `bunx biome check --write .` para formatar os arquivos e organizar imports.
+
+Para validar o setup local, execute `bun run db:up`, `bun run db:generate` (quando houver mudanças de schema), `bun run db:migrate` e `bun run dev`. Verifique `GET /api/health` e o fluxo de sessão se a autenticação estiver configurada. Antes de concluir, rode `bun run check`, `bun run build` e `bun run test` quando houver testes. Teste routers usando `createApplication().request(...)`; se houver testes de integração com banco, use uma base dedicada.
